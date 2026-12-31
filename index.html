@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="id">
+<!-- ABSENSI-HALAMAN-KAMERA: jangan hapus baris ini, dipakai untuk pengecekan saat pemasangan -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Absen</title>
+<script async src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --meja: #D3E2DB; --kartu: #F8FBF9; --tinta: #10241D; --samar: #4C6459; --garis: #A9C0B5;
+    --masuk: #0B6A44; --pulang: #3A2E8C; --salah: #A1261B;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--meja); color: var(--tinta);
+    font: 400 17px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--pulang); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+
+  .layar {
+    min-height: 100dvh; max-width: 480px; margin: 0 auto; display: flex; flex-direction: column;
+    padding: 24px 20px calc(20px + env(safe-area-inset-bottom));
+  }
+  .usaha { color: var(--samar); }
+  .sapa { font-size: 24px; font-weight: 700; line-height: 1.2; }
+  .jam {
+    margin-top: 28px; font-size: clamp(60px, 21vw, 92px); font-weight: 800; line-height: 1;
+    letter-spacing: -0.045em; font-variant-numeric: tabular-nums;
+  }
+  .tanggal { margin-top: 8px; color: var(--samar); }
+
+  /* Kartu absen dengan sudut terpotong, seperti kartu mesin absen */
+  .kartu {
+    margin-top: 28px; background: var(--kartu); padding: 6px 20px;
+    clip-path: polygon(26px 0, 100% 0, 100% 100%, 0 100%, 0 26px);
+  }
+  .baris { display: flex; align-items: center; justify-content: space-between; min-height: 76px; }
+  .baris + .baris { border-top: 1px solid var(--garis); }
+  .baris dt { font-weight: 600; }
+  .baris dd { color: var(--samar); }
+  .cap {
+    display: inline-block; font-size: 30px; font-weight: 800; letter-spacing: -0.02em; line-height: 1;
+    font-variant-numeric: tabular-nums; transform: rotate(-3deg);
+  }
+  .cap.masuk { color: var(--masuk); }
+  .cap.pulang { color: var(--pulang); }
+  .telat { display: block; font-size: 14px; color: var(--salah); text-align: right; margin-top: 4px; }
+
+  .bawah { margin-top: auto; padding-top: 28px; display: grid; gap: 12px; }
+  .utama {
+    width: 100%; min-height: 64px; border: 0; border-radius: 6px; color: #fff; font-size: 20px; font-weight: 700;
+    background: var(--masuk);
+  }
+  .utama.pulang { background: var(--pulang); }
+  .utama:active { transform: translateY(1px); }
+  .utama:disabled { opacity: .55; }
+  .kedua { min-height: 48px; background: none; border: 0; text-decoration: underline; text-underline-offset: 4px; }
+  .info { color: var(--samar); font-size: 15px; }
+  .peringatan { color: var(--salah); }
+
+  .tengah { margin: auto 0; }
+  .tengah h1 { font-size: 26px; line-height: 1.2; margin-bottom: 10px; }
+  .kode {
+    width: 100%; margin-top: 24px; height: 72px; text-align: center; font-size: 34px; font-weight: 700;
+    letter-spacing: .24em; text-indent: .24em; background: var(--kartu); border: 2px solid var(--garis); border-radius: 6px;
+  }
+
+  #kamera { position: fixed; inset: 0; background: #000; color: #fff; }
+  #kamera video, #kamera canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #kamera video { transform: scaleX(-1); }
+  #kamera canvas { object-fit: contain; }
+  .atasKamera, .bawahKamera { position: absolute; left: 0; right: 0; padding: 20px; background: rgba(0,0,0,.55); text-align: center; }
+  .atasKamera { top: 0; font-weight: 600; }
+  .bawahKamera { bottom: 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); display: grid; justify-items: center; gap: 10px; }
+  .rana { width: 78px; height: 78px; border-radius: 50%; border: 6px solid #fff; background: #fff; background-clip: content-box; padding: 5px; }
+  .rana:disabled { opacity: .4; }
+  .bawahKamera .kedua { color: #fff; }
+
+  .hasilFoto { width: 100%; max-height: 52dvh; object-fit: contain; background: #000; display: block; }
+  .memuat { width: 34px; height: 34px; border: 4px solid var(--garis); border-top-color: var(--tinta); border-radius: 50%; animation: putar 1s linear infinite; margin-bottom: 16px; }
+  @keyframes putar { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .memuat { animation-duration: 4s; } }
+  @media (max-height: 620px) { .jam { margin-top: 14px; font-size: 56px; } .kartu { margin-top: 16px; } .baris { min-height: 60px; } }
+</style>
+</head>
+<body>
+
+<main id="memuat" class="layar"><div class="tengah" role="status"><div class="memuat"></div><p id="memuatIsi">Membuka absensi…</p></div></main>
+
+<main id="pesan" class="layar" hidden>
+  <div class="tengah"><h1 id="pesanJudul"></h1><p id="pesanIsi"></p></div>
+  <div class="bawah"><button id="pesanTombol" class="utama"></button><button id="pesanKedua" class="kedua" hidden></button></div>
+</main>
+
+<main id="daftar" class="layar" hidden>
+  <form id="formDaftar" class="tengah" novalidate>
+    <p class="usaha" id="daftarUsaha"></p>
+    <h1>Masukkan kode karyawan</h1>
+    <p>Kode 6 angka ada di pesan dari pemilik usaha. Cukup sekali saja.</p>
+    <input id="kode" class="kode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Kode karyawan 6 angka">
+    <p id="daftarSalah" class="peringatan" role="alert" style="margin-top:12px"></p>
+    <button id="tombolDaftar" class="utama" style="margin-top:20px">Daftar</button>
+  </form>
+</main>
+
+<main id="beranda" class="layar" hidden>
+  <p class="usaha" id="usaha"></p>
+  <h1 class="sapa" id="sapa"></h1>
+  <p class="jam" id="jam" role="timer" aria-live="off"></p>
+  <p class="tanggal" id="tanggal"></p>
+  <dl class="kartu">
+    <div class="baris"><dt>Masuk</dt><dd id="slotMasuk"></dd></div>
+    <div class="baris"><dt>Pulang</dt><dd id="slotPulang"></dd></div>
+  </dl>
+  <div class="bawah">
+    <p class="info" id="catatan"></p>
+    <button id="tombolUtama" class="utama"></button>
+    <button id="tombolLain" class="kedua" hidden></button>
+  </div>
+</main>
+
+<section id="kamera" hidden>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="kanvas" hidden></canvas>
+  <p class="atasKamera" id="kameraJudul"></p>
+  <div class="bawahKamera">
+    <p id="kameraInfo" role="status">Arahkan wajah ke kamera</p>
+    <button id="rana" class="rana" aria-label="Ambil foto dan absen" disabled></button>
+    <button id="batal" class="kedua">Batal</button>
+  </div>
+</section>
+
+<main id="hasil" class="layar" hidden>
+  <img id="hasilFoto" class="hasilFoto" alt="Foto absen kamu">
+  <h1 class="sapa" id="hasilJudul" style="margin-top:24px"></h1>
+  <p class="jam" id="hasilJam" style="margin-top:10px;font-size:clamp(32px,11.5vw,54px);white-space:nowrap"></p>
+  <p class="tanggal" id="hasilKet"></p>
+  <div class="bawah"><button id="tutup" class="utama">Selesai</button></div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var tanya = new URLSearchParams(location.search);
+  var pagar = new URLSearchParams(location.hash.slice(1));
+  var idSkrip = tanya.get('s') || '';
+  var token = tanya.get('t') || '';
+  var server = 'https://script.google.com/macros/s/' + idSkrip + '/exec';
+  var data = null, dasarJam = 0, dasarTik = 0, aliran = null, jenisAktif = '', lokasi = null, nomorCari = 0, sedangCari = false;
+
+  var HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+  var BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+  function tg() { return window.Telegram && window.Telegram.WebApp; }
+  function initData() { return pagar.get('tgWebAppData') || (tg() && tg().initData) || ''; }
+  function dua(n) { return ('0' + n).slice(-2); }
+  function kata(jenis) { return jenis === 'MASUK' ? 'masuk' : 'pulang'; }
+
+  function layar(id) {
+    ['memuat', 'pesan', 'daftar', 'beranda', 'kamera', 'hasil'].forEach(function (x) { $(x).hidden = x !== id; });
+    window.scrollTo(0, 0);
+  }
+
+  function tampilPesan(judul, isi, tombol, aksi, kedua, aksiKedua) {
+    $('pesanJudul').textContent = judul;
+    $('pesanIsi').textContent = isi;
+    $('pesanTombol').textContent = tombol;
+    $('pesanTombol').onclick = aksi;
+    $('pesanKedua').hidden = !kedua;
+    $('pesanKedua').textContent = kedua || '';
+    $('pesanKedua').onclick = aksiKedua || null;
+    layar('pesan');
+  }
+
+  function tutup() {
+    if (tg() && initData()) tg().close();
+    else tampilPesan('Selesai', 'Kamu boleh menutup halaman ini.', 'Buka lagi', mulai);
+  }
+
+  function panggil(aksi, isi) {
+    var badan = Object.assign({ aksi: aksi }, isi || {});
+    if (token) badan.token = token; else badan.initData = initData();
+    var henti = new AbortController();
+    var waktu = setTimeout(function () { henti.abort(); }, 45000);
+    // Tanpa header tambahan, supaya browser tidak mengirim permintaan OPTIONS yang ditolak Apps Script
+    return fetch(server, { method: 'POST', body: JSON.stringify(badan), credentials: 'omit', signal: henti.signal })
+      .then(function (r) { return r.json(); })
+      .catch(function () { throw { kode: 'SINYAL', pesan: 'Tidak tersambung ke server. Cek internet, lalu coba lagi.' }; })
+      .then(function (h) { if (!h.ok) throw h; return h; })
+      .finally(function () { clearTimeout(waktu); });
+  }
+
+  function gagal(e) {
+    if (e.kode === 'LOGIN') return tampilPesan('Buka lagi dari Telegram', e.pesan, 'Tutup', tutup);
+    tampilPesan(e.kode === 'SINYAL' ? 'Internet terputus' : 'Belum bisa absen', e.pesan || 'Coba lagi sebentar.', 'Coba lagi', mulai);
+  }
+
+  function mulai() {
+    if (!/^[\w-]{10,}$/.test(idSkrip) || (!token && !initData())) {
+      return tampilPesan('Buka dari Telegram', 'Halaman ini hanya bisa dipakai lewat tombol ABSEN di bot Telegram.', 'Coba lagi', mulai);
+    }
+    $('memuatIsi').textContent = 'Membuka absensi…';
+    layar('memuat');
+    panggil('status').then(terima).catch(gagal);
+  }
+
+  function terima(h) {
+    data = h;
+    dasarJam = h.sekarang;
+    dasarTik = performance.now(); // jalan sendiri, tidak ikut jam HP
+    if (!h.terdaftar) {
+      $('daftarUsaha').textContent = h.usaha;
+      layar('daftar');
+      $('kode').focus();
+      return;
+    }
+    $('usaha').textContent = h.usaha;
+    $('sapa').textContent = 'Halo, ' + h.nama;
+    isiSlot('slotMasuk', h.masuk, 'masuk', h.batas ? 'Paling lambat ' + h.batas : 'Belum');
+    isiSlot('slotPulang', h.pulang, 'pulang', 'Belum');
+    var u = h.pilihan[0], lain = h.pilihan[1];
+    $('tombolUtama').hidden = !u;
+    $('tombolLain').hidden = !lain;
+    if (u) {
+      $('tombolUtama').textContent = 'Absen ' + kata(u);
+      $('tombolUtama').className = 'utama ' + kata(u);
+      $('tombolUtama').onclick = function () { pilih(u); };
+    }
+    if (lain) {
+      $('tombolLain').textContent = 'Absen ' + kata(lain) + ' untuk hari baru';
+      $('tombolLain').onclick = function () { mulaiAbsen(lain); };
+    }
+    $('catatan').textContent = u ? !data.tempat.length ? 'Jam diambil dari server, bukan dari HP.' : wajib(u) ? 'Jam diambil dari server, dan absen hanya bisa di tempat kerja.' : 'Jam diambil dari server. Absen pulang bisa dari mana saja.'
+      : 'Absen hari ini sudah lengkap. Absen masuk berikutnya bisa mulai pukul ' + h.bukaLagi + '.';
+    detak();
+    layar('beranda');
+  }
+
+  function isiSlot(id, x, kelas, kosong) {
+    var el = $(id);
+    el.textContent = '';
+    if (!x) { el.textContent = kosong; return; }
+    var cap = document.createElement('span');
+    cap.className = 'cap ' + kelas;
+    cap.textContent = x.jam.slice(0, 5);
+    el.appendChild(cap);
+    if (Number(x.telat) > 0) {
+      var t = document.createElement('span');
+      t.className = 'telat';
+      t.textContent = 'Telat ' + x.telat + ' menit';
+      el.appendChild(t);
+    }
+  }
+
+  function detak() {
+    if (!data) return;
+    var d = new Date(dasarJam + (performance.now() - dasarTik) + data.offset * 60000);
+    $('jam').textContent = dua(d.getUTCHours()) + ':' + dua(d.getUTCMinutes()) + ':' + dua(d.getUTCSeconds());
+    $('tanggal').textContent = HARI[d.getUTCDay()] + ', ' + d.getUTCDate() + ' ' + BULAN[d.getUTCMonth()] + ' ' + d.getUTCFullYear() + ', ' + data.zona;
+  }
+  setInterval(detak, 500);
+
+  $('formDaftar').onsubmit = function (e) {
+    e.preventDefault();
+    var kode = $('kode').value.replace(/\D/g, '');
+    if (kode.length !== 6) { $('daftarSalah').textContent = 'Kodenya harus 6 angka.'; return; }
+    $('daftarSalah').textContent = '';
+    $('tombolDaftar').disabled = true;
+    $('tombolDaftar').textContent = 'Mendaftar…';
+    panggil('daftar', { kode: kode }).then(terima)
+      .catch(function (x) { if (x.kode === 'LOGIN' || x.kode === 'NONAKTIF') gagal(x); else $('daftarSalah').textContent = x.pesan; })
+      .finally(function () { $('tombolDaftar').disabled = false; $('tombolDaftar').textContent = 'Daftar'; });
+  };
+
+  function pilih(jenis) {
+    var kini = dasarJam + (performance.now() - dasarTik);
+    if (jenis === 'PULANG' && kini - data.masuk.ms < 3600000) {
+      var menit = Math.max(1, Math.round((kini - data.masuk.ms) / 60000));
+      return tampilPesan('Yakin mau absen pulang?', 'Kamu baru absen masuk ' + menit + ' menit yang lalu. Absen pulang tidak bisa dibatalkan.',
+        'Belum, kembali', function () { layar('beranda'); }, 'Ya, absen pulang', function () { mulaiAbsen(jenis); });
+    }
+    mulaiAbsen(jenis);
+  }
+
+  /* ---------- Lokasi. Pengecekan yang menentukan tetap di server ---------- */
+
+  function wajib(jenis) { return jenis === 'PULANG' ? data.pulangWajib : data.masukWajib; }
+
+  function mulaiAbsen(jenis) {
+    lokasi = null;
+    sedangCari = false;
+    nomorCari++;
+    if (!wajib(jenis)) return bukaKamera(jenis);
+    var ulang = function () { mulaiAbsen(jenis); };
+    var kembali = function () { layar('beranda'); };
+    $('memuatIsi').textContent = 'Mengecek lokasi…';
+    layar('memuat');
+    cariLokasi().then(function (l) {
+      if (l.akurasi > data.gpsTerburuk) {
+        return tampilPesan('GPS belum akurat', 'Posisimu bisa meleset ' + jarakTeks(l.akurasi) + '. Pindah ke luar ruangan atau dekat jendela, lalu coba lagi. ' +
+          'Pastikan juga izin lokasi akurat aktif untuk Telegram di pengaturan HP.', 'Cek lagi', ulang, 'Kembali', kembali);
+      }
+      var urut = data.tempat.map(function (t) {
+        return { nama: t.nama, radius: t.radius, jarak: jarakMeter(l.lat, l.lng, t.lat, t.lng) };
+      }).sort(function (a, b) { return a.jarak - b.jarak; });
+      if (urut.length && !urut.some(function (t) { return t.jarak - Math.min(l.akurasi, 50) <= t.radius; })) {
+        return tampilPesan('Kamu belum di tempat kerja', 'Jarakmu sekitar ' + jarakTeks(urut[0].jarak) + ' dari ' + urut[0].nama + ', tempat kerja terdekat. Absen hanya bisa dalam jarak ' + jarakTeks(urut[0].radius) + '.',
+          'Cek lagi', ulang, 'Kembali', kembali);
+      }
+      lokasi = l;
+      bukaKamera(jenis);
+    }).catch(function () {
+      tampilPesan('Lokasi belum terbaca', token ? 'Nyalakan GPS dan izinkan akses lokasi untuk browser ini, lalu coba lagi.'
+        : 'Nyalakan GPS dan izinkan akses lokasi. Kalau pernah menolak, aktifkan izin lokasi untuk Telegram di pengaturan HP.', 'Coba lagi', ulang);
+      tawarkanBrowser();
+    });
+  }
+
+  // Untuk absen pulang yang lokasinya tidak wajib: dicari diam-diam setelah kamera menyala
+  function cariDiam() {
+    if (!data.tempat.length || wajib(jenisAktif) || lokasi || sedangCari) return;
+    var nomor = nomorCari;
+    var simpan = function (l) { if (nomor === nomorCari && l.akurasi <= data.gpsTerburuk) lokasi = l; };
+    var usai = function () { if (nomor === nomorCari) sedangCari = false; };
+    sedangCari = true;
+    lokasiBrowser(simpan).catch(function () { return lokasiTelegram(true).then(simpan); }).then(usai, usai);
+  }
+
+  // Paling lama 3 detik, supaya absen pulang tidak tertahan oleh GPS
+  function tungguLokasi() {
+    var mulaiTunggu = performance.now();
+    return new Promise(function (lanjut) {
+      (function cek() {
+        if (lokasi || !sedangCari || performance.now() - mulaiTunggu > 3000) return lanjut();
+        setTimeout(cek, 150);
+      })();
+    });
+  }
+
+  function cariLokasi() {
+    return lokasiBrowser().catch(function (e) { return lokasiTelegram().catch(function () { throw e; }); });
+  }
+
+  // GPS sering meleset di detik pertama, jadi ditunggu sampai cukup akurat (paling lama 10 detik sejak posisi pertama)
+  function lokasiBrowser(saatAda) {
+    return new Promise(function (berhasil, batal) {
+      if (!navigator.geolocation) return batal(new Error('tidak ada'));
+      var baik = null, pantau, habis, usai = false;
+      var selesai = function (e) {
+        if (usai) return;
+        usai = true;
+        clearTimeout(habis);
+        navigator.geolocation.clearWatch(pantau);
+        if (baik) berhasil(baik); else batal(e || new Error('habis waktu'));
+      };
+      habis = setTimeout(selesai, 25000);
+      pantau = navigator.geolocation.watchPosition(function (p) {
+        var c = p.coords;
+        if (!baik) { clearTimeout(habis); habis = setTimeout(selesai, 10000); }
+        if (!baik || c.accuracy < baik.akurasi) {
+          baik = { lat: c.latitude, lng: c.longitude, akurasi: Math.round(c.accuracy) };
+          if (saatAda) saatAda(baik);
+        }
+        if (baik.akurasi <= 30) selesai();
+      }, function (e) { selesai(e); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    });
+  }
+
+  function lokasiTelegram(tanpaTanya) {
+    return new Promise(function (berhasil, batal) {
+      var t = tg();
+      if (token || !t || !t.LocationManager || !t.isVersionAtLeast || !t.isVersionAtLeast('8.0')) return batal(new Error('tidak ada'));
+      setTimeout(function () { batal(new Error('habis waktu')); }, 25000);
+      var ambil = function () {
+        if (tanpaTanya && !t.LocationManager.isAccessGranted) return batal(new Error('belum diizinkan'));
+        t.LocationManager.getLocation(function (l) {
+          if (l) berhasil({ lat: l.latitude, lng: l.longitude, akurasi: Math.round(l.horizontal_accuracy || 0) });
+          else batal(new Error('ditolak'));
+        });
+      };
+      if (t.LocationManager.isInited) ambil(); else t.LocationManager.init(ambil);
+    });
+  }
+
+  function jarakMeter(lat1, lng1, lat2, lng2) {
+    var rad = Math.PI / 180;
+    var a = Math.pow(Math.sin((lat2 - lat1) * rad / 2), 2) + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.pow(Math.sin((lng2 - lng1) * rad / 2), 2);
+    return Math.round(12742000 * Math.asin(Math.min(1, Math.sqrt(a))));
+  }
+
+  function jarakTeks(m) {
+    return m < 1000 ? Math.round(m) + ' meter' : String(Math.round(m / 100) / 10).replace('.', ',') + ' km';
+  }
+
+  // Cadangan kalau izin kamera atau lokasi di dalam Telegram bermasalah
+  function tawarkanBrowser() {
+    if (token) return;
+    var isi = $('pesanIsi').textContent;
+    panggil('tautan').then(function (h) {
+      if ($('pesan').hidden || $('pesanIsi').textContent !== isi) return;
+      var tautan = location.origin + location.pathname + '?s=' + idSkrip + '&t=' + encodeURIComponent(h.token);
+      $('pesanKedua').hidden = false;
+      $('pesanKedua').textContent = 'Buka lewat browser';
+      $('pesanKedua').onclick = function () {
+        if (tg() && tg().openLink) tg().openLink(tautan); else window.open(tautan, '_blank');
+      };
+    }).catch(function () {});
+  }
+
+  function matikanKamera() {
+    if (aliran) aliran.getTracks().forEach(function (t) { t.stop(); });
+    aliran = null;
+  }
+
+  function bukaKamera(jenis) {
+    jenisAktif = jenis;
+    $('kameraJudul').textContent = 'Absen ' + kata(jenis);
+    $('kameraInfo').textContent = 'Menyalakan kamera…';
+    $('rana').disabled = true;
+    $('rana').hidden = $('batal').hidden = $('video').hidden = false;
+    $('kanvas').hidden = true;
+    layar('kamera');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return kameraGagal();
+    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 } } })
+      .then(function (s) {
+        aliran = s;
+        if ($('kamera').hidden) { matikanKamera(); return; }
+        $('video').srcObject = s;
+        return $('video').play().then(function () {
+          $('kameraInfo').textContent = 'Arahkan wajah ke kamera, lalu tekan tombol bulat';
+          $('rana').disabled = false;
+          cariDiam();
+        });
+      }).catch(kameraGagal);
+  }
+
+  function kameraGagal() {
+    matikanKamera();
+    var ulang = function () { bukaKamera(jenisAktif); };
+    var isi = 'Izinkan akses kamera saat diminta. Kalau pernah menolak, aktifkan izin kamera untuk Telegram di pengaturan HP.';
+    if (token) isi = 'Izinkan akses kamera untuk browser ini, lalu coba lagi.';
+    tampilPesan('Kamera belum bisa dibuka', isi, 'Coba lagi', ulang);
+    tawarkanBrowser();
+  }
+
+  $('batal').onclick = function () { matikanKamera(); layar('beranda'); };
+
+  $('rana').onclick = function () {
+    var v = $('video'), k = $('kanvas');
+    if (!v.videoWidth) return;
+    var skala = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight));
+    k.width = Math.round(v.videoWidth * skala);
+    k.height = Math.round(v.videoHeight * skala);
+    k.getContext('2d').drawImage(v, 0, 0, k.width, k.height);
+    matikanKamera();
+    v.hidden = true; k.hidden = false;
+    $('rana').hidden = $('batal').hidden = true;
+    $('kameraInfo').textContent = 'Mengunci jam dari server…';
+
+    var jenis = jenisAktif, cap;
+    tungguLokasi().then(function () { return panggil('stempel', { jenis: jenis, lokasi: lokasi }); }).then(function (h) {
+      cap = h;
+      stempelFoto(k, h, jenis);
+      $('kameraInfo').textContent = 'Tercatat ' + h.jam + '. Mengirim foto, jangan ditutup…';
+      return kirimUlang({ jenis: jenis, ms: h.ms, jarak: h.jarak, tempat: h.tempat, sah: h.sah, foto: k.toDataURL('image/jpeg', 0.82) }, 3);
+    }).then(function (h) {
+      $('hasilFoto').src = k.toDataURL('image/jpeg', 0.82);
+      $('hasilJudul').textContent = 'Absen ' + kata(jenis) + ' tercatat';
+      $('hasilJam').textContent = h.jam;
+      $('hasilKet').textContent = cap.tanggal + (h.keterangan ? '. ' + h.keterangan + '.' : '');
+      layar('hasil');
+    }).catch(gagal);
+  };
+
+  // Aman diulang: server mengenali kiriman yang sama dan tidak mencatat dua kali
+  function kirimUlang(isi, sisa) {
+    return panggil('kirim', isi).catch(function (e) {
+      if (e.kode !== 'SINYAL' || sisa <= 1) throw e;
+      $('kameraInfo').textContent = 'Sinyal lemah, mencoba kirim lagi…';
+      return new Promise(function (r) { setTimeout(r, 1500); }).then(function () { return kirimUlang(isi, sisa - 1); });
+    });
+  }
+
+  function stempelFoto(k, h, jenis) {
+    var c = k.getContext('2d'), s = Math.min(k.width, k.height) / 100;
+    var tinggi = 31 * s, y = k.height - tinggi, x = 4 * s;
+    var huruf = function (tebal, ukuran) { c.font = tebal + ' ' + (ukuran * s) + 'px system-ui, -apple-system, Roboto, sans-serif'; };
+    c.fillStyle = 'rgba(0,0,0,.62)';
+    c.fillRect(0, y, k.width, tinggi);
+    c.fillStyle = '#fff';
+    c.textBaseline = 'alphabetic';
+    huruf(800, 11); c.fillText(h.jam, x, y + 12.5 * s, k.width - 2 * x);
+    huruf(500, 5); c.fillText(h.tanggal + (h.jarak === '' ? '' : ', ' + jarakTeks(h.jarak) + ' dari ' + h.tempat), x, y + 19.5 * s, k.width - 2 * x);
+    huruf(700, 5); c.fillText(h.nama + ', absen ' + kata(jenis) + ' di ' + h.usaha, x, y + 27 * s, k.width - 2 * x);
+  }
+
+  $('tutup').onclick = tutup;
+
+  function siap() { if (tg() && initData()) { tg().ready(); tg().expand(); } }
+  if (pagar.get('tgWebAppData') || token) { mulai(); window.addEventListener('load', siap); }
+  else window.addEventListener('load', function () { siap(); mulai(); });
+})();
+</script>
+</body>
+</html>
