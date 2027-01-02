@@ -6,7 +6,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Absen</title>
-<script async src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+  // Berkas Telegram hanya diambil kalau dibuka dari Telegram, supaya absen lewat browser tidak ikut menunggu
+  window.diTelegram = /tgWebApp/.test(location.hash) || !!window.TelegramWebviewProxy || window.parent !== window;
+  if (window.diTelegram) {
+    var berkas = document.createElement('script');
+    berkas.async = true;
+    berkas.src = 'https://telegram.org/js/telegram-web-app.js';
+    document.head.appendChild(berkas);
+  }
+</script>
 <style>
   :root {
     --meja: #D3E2DB; --kartu: #F8FBF9; --tinta: #10241D; --samar: #4C6459; --garis: #A9C0B5;
@@ -67,6 +76,8 @@
 
   .tengah { margin: auto 0; }
   .tengah h1 { font-size: 26px; line-height: 1.2; margin-bottom: 10px; }
+  .akun { display: grid; gap: 10px; margin-top: 20px; }
+  .akun button { min-height: 64px; padding: 12px 20px; text-align: left; font-weight: 700; font-size: 19px; background: var(--kartu); border: 2px solid var(--garis); border-radius: 6px; }
   .kode {
     width: 100%; margin-top: 24px; height: 72px; text-align: center; font-size: 34px; font-weight: 700;
     letter-spacing: .24em; text-indent: .24em; background: var(--kartu); border: 2px solid var(--garis); border-radius: 6px;
@@ -107,7 +118,16 @@
     <input id="kode" class="kode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Kode karyawan 6 angka">
     <p id="daftarSalah" class="peringatan" role="alert" style="margin-top:12px"></p>
     <button id="tombolDaftar" class="utama" style="margin-top:20px">Daftar</button>
+    <button id="daftarKembali" type="button" class="kedua" style="width:100%;margin-top:8px" hidden>Kembali</button>
   </form>
+</main>
+
+<main id="pilihan" class="layar" hidden>
+  <div class="tengah">
+    <h1>Siapa yang mau absen?</h1>
+    <div id="daftarAkun" class="akun"></div>
+    <button id="tambahAkun" class="kedua" style="width:100%;margin-top:12px">Daftarkan karyawan lain</button>
+  </div>
 </main>
 
 <main id="beranda" class="layar" hidden>
@@ -123,6 +143,7 @@
     <p class="info" id="catatan"></p>
     <button id="tombolUtama" class="utama"></button>
     <button id="tombolLain" class="kedua" hidden></button>
+    <button id="tombolGanti" class="kedua" hidden>Karyawan lain di HP ini</button>
   </div>
 </main>
 
@@ -151,8 +172,10 @@
   var $ = function (id) { return document.getElementById(id); };
   var tanya = new URLSearchParams(location.search);
   var pagar = new URLSearchParams(location.hash.slice(1));
-  var idSkrip = tanya.get('s') || '';
+  var ID_BAWAAN = 'AKfycbzO2bNCpOOq6GMqum46gVpvxuTub-ry5sdgd61OvfKK3iGKn7kUfPN-Z_UOst7PMBXZZw'; // server absen, dipakai kalau alamatnya tanpa ?s=
+  var idSkrip = tanya.get('s') || ID_BAWAAN;
   var token = tanya.get('t') || '';
+  var lewatHp = !token && !window.diTelegram; // absen lewat browser biasa, tanpa Telegram
   var server = 'https://script.google.com/macros/s/' + idSkrip + '/exec';
   var data = null, dasarJam = 0, dasarTik = 0, aliran = null, jenisAktif = '', lokasi = null, nomorCari = 0, sedangCari = false;
 
@@ -165,7 +188,7 @@
   function kata(jenis) { return jenis === 'MASUK' ? 'masuk' : 'pulang'; }
 
   function layar(id) {
-    ['memuat', 'pesan', 'daftar', 'beranda', 'kamera', 'hasil'].forEach(function (x) { $(x).hidden = x !== id; });
+    ['memuat', 'pesan', 'daftar', 'pilihan', 'beranda', 'kamera', 'hasil'].forEach(function (x) { $(x).hidden = x !== id; });
     window.scrollTo(0, 0);
   }
 
@@ -180,7 +203,93 @@
     layar('pesan');
   }
 
+  /* ---------- Absen lewat browser. Izinnya disimpan di HP, dan satu HP boleh dipakai beberapa karyawan ---------- */
+
+  function ingat(kunci) { try { return JSON.parse(localStorage.getItem(kunci)); } catch (e) { return null; } }
+  function simpan(kunci, isi) { try { localStorage.setItem(kunci, JSON.stringify(isi)); } catch (e) {} }
+
+  var akun = lewatHp && ingat('absen-akun') || [];
+  if (!Array.isArray(akun)) akun = [];
+  // Izin ikut ditulis di alamat halaman, supaya tetap terbawa kalau halamannya disimpan ke layar utama HP
+  if (lewatHp && pagar.get('a') && !akun.some(function (a) { return a.token === pagar.get('a'); })) {
+    akun.push({ nama: 'Karyawan', token: pagar.get('a') });
+    simpan('absen-akun', akun);
+  }
+
+  function pakaiAkun(t) {
+    token = t;
+    history.replaceState(null, '', location.pathname + location.search + (t ? '#a=' + t : ''));
+  }
+
+  function lupakanAkun() {
+    akun = akun.filter(function (a) { return a.token !== token; });
+    simpan('absen-akun', akun);
+    pakaiAkun('');
+    formDaftar('Pendaftaran di HP ini sudah tidak berlaku. Masukkan kode baru dari pemilik usaha.');
+  }
+
+  function formDaftar(salah) {
+    $('kode').value = '';
+    $('daftarUsaha').textContent = '';
+    $('daftarSalah').textContent = salah || '';
+    $('daftarKembali').hidden = !akun.length;
+    layar('daftar');
+    $('kode').focus();
+  }
+
+  function pilihAkun() {
+    pakaiAkun('');
+    $('daftarAkun').textContent = '';
+    akun.forEach(function (a) {
+      var b = document.createElement('button');
+      b.textContent = a.nama;
+      b.onclick = function () { pakaiAkun(a.token); mulai(); };
+      $('daftarAkun').appendChild(b);
+    });
+    layar('pilihan');
+  }
+
+  // Nomor acak HP disimpan sebelum dikirim. Kalau sinyal putus, pendaftaran bisa diulang dengan kode yang sama
+  function nomorHp() {
+    var n = ingat('absen-hp-baru');
+    if (!n) {
+      n = Array.from(crypto.getRandomValues(new Uint8Array(20)), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      simpan('absen-hp-baru', n);
+    }
+    return n;
+  }
+
+  var nomorSekarang = '';
+  function daftarLewatHp(kode) {
+    nomorSekarang = nomorSekarang || nomorHp();
+    return panggil('daftarHp', { kode: kode, hp: nomorSekarang }).then(function (h) {
+      nomorSekarang = '';
+      try { localStorage.removeItem('absen-hp-baru'); } catch (e) {}
+      akun = akun.filter(function (a) { return a.token !== h.token; }).concat({ nama: h.nama, token: h.token });
+      simpan('absen-akun', akun);
+      pakaiAkun(h.token);
+      tampilPesan('Halo, ' + h.nama, 'Kamu sudah terdaftar di HP ini. Simpan halaman ini supaya besok tinggal diketuk: buka menu browser, lalu pilih ' +
+        (/iPhone|iPad/.test(navigator.userAgent) ? 'Bagikan dan Tambah ke Layar Utama.' : 'Tambahkan ke layar utama.'), 'Lanjut', mulai);
+    });
+  }
+
+  $('daftarKembali').onclick = pilihAkun;
+  $('tambahAkun').onclick = function () { formDaftar(); };
+  $('tombolGanti').onclick = pilihAkun;
+
+  // Halaman di browser sering dibiarkan terbuka sampai besok, jadi datanya diambil ulang saat dibuka lagi
+  var ditinggal = 0;
+  document.addEventListener('visibilitychange', function () {
+    if (!lewatHp) return;
+    if (document.hidden) { ditinggal = new Date().getTime(); return; }
+    if (new Date().getTime() - ditinggal > 60000 && (!$('beranda').hidden || !$('hasil').hidden)) tutup();
+  });
+
   function tutup() {
+    if (lewatHp) {
+      if (akun.length > 1) pilihAkun(); else mulai();
+      return;
+    }
     if (tg() && initData()) tg().close();
     else tampilPesan('Selesai', 'Kamu boleh menutup halaman ini.', 'Buka lagi', mulai);
   }
@@ -199,13 +308,19 @@
   }
 
   function gagal(e) {
+    if (lewatHp && (e.kode === 'LOGIN' || e.kode === 'DAFTAR')) return lupakanAkun();
     if (e.kode === 'LOGIN') return tampilPesan('Buka lagi dari Telegram', e.pesan, 'Tutup', tutup);
     tampilPesan(e.kode === 'SINYAL' ? 'Internet terputus' : 'Belum bisa absen', e.pesan || 'Coba lagi sebentar.', 'Coba lagi', mulai);
   }
 
   function mulai() {
+    if (lewatHp && !token) {
+      if (!akun.length) return formDaftar();
+      if (akun.length > 1) return pilihAkun();
+      pakaiAkun(akun[0].token);
+    }
     if (!/^[\w-]{10,}$/.test(idSkrip) || (!token && !initData())) {
-      return tampilPesan('Buka dari Telegram', 'Halaman ini hanya bisa dipakai lewat tombol ABSEN di bot Telegram.', 'Coba lagi', mulai);
+      return tampilPesan('Buka dari Telegram', 'Tutup halaman ini, lalu tekan tombol ABSEN di bot Telegram.', 'Coba lagi', mulai);
     }
     $('memuatIsi').textContent = 'Membuka absensi…';
     layar('memuat');
@@ -216,12 +331,15 @@
     data = h;
     dasarJam = h.sekarang;
     dasarTik = performance.now(); // jalan sendiri, tidak ikut jam HP
+    if (!h.terdaftar && lewatHp) return lupakanAkun();
     if (!h.terdaftar) {
       $('daftarUsaha').textContent = h.usaha;
       layar('daftar');
       $('kode').focus();
       return;
     }
+    akun.forEach(function (a) { if (a.token === token && a.nama !== h.nama) { a.nama = h.nama; simpan('absen-akun', akun); } });
+    $('tombolGanti').hidden = !lewatHp;
     $('usaha').textContent = h.usaha;
     $('sapa').textContent = 'Halo, ' + h.nama;
     isiSlot('slotMasuk', h.masuk, 'masuk', h.batas ? 'Paling lambat ' + h.batas : 'Belum');
@@ -275,7 +393,7 @@
     $('daftarSalah').textContent = '';
     $('tombolDaftar').disabled = true;
     $('tombolDaftar').textContent = 'Mendaftar…';
-    panggil('daftar', { kode: kode }).then(terima)
+    (lewatHp ? daftarLewatHp(kode) : panggil('daftar', { kode: kode }).then(terima))
       .catch(function (x) { if (x.kode === 'LOGIN' || x.kode === 'NONAKTIF') gagal(x); else $('daftarSalah').textContent = x.pesan; })
       .finally(function () { $('tombolDaftar').disabled = false; $('tombolDaftar').textContent = 'Daftar'; });
   };
@@ -505,7 +623,7 @@
   $('tutup').onclick = tutup;
 
   function siap() { if (tg() && initData()) { tg().ready(); tg().expand(); } }
-  if (pagar.get('tgWebAppData') || token) { mulai(); window.addEventListener('load', siap); }
+  if (pagar.get('tgWebAppData') || token || lewatHp) { mulai(); window.addEventListener('load', siap); }
   else window.addEventListener('load', function () { siap(); mulai(); });
 })();
 </script>
